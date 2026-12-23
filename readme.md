@@ -1,5 +1,7 @@
 # Pakistan Food Composition RAG
 
+**Live app:** https://pakistan-food-composition-rag-application.streamlit.app/
+
 Ask questions about the Food Composition Table for Pakistan (Revised 2001).
 Stack: Streamlit, FAISS, fastembed (local embeddings) and Groq.
 
@@ -22,3 +24,7 @@ Set `GROQ_API_KEY`, then `pip install -r requirements.txt` and `streamlit run ap
 
 - Commit a complete `pages.json`, or the app has to transcribe the scanned PDF again.
 - AI transcription can misread digits. This is not medical advice.
+
+## Author
+
+Riaz Ud Din, [LinkedIn](https://www.linkedin.com/in/riaz-ud-din-0918a3271)
