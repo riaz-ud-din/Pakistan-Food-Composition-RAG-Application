@@ -1,13 +1,11 @@
-"""RAG chat over the Food Composition Table for Pakistan (2001): FastAPI + FAISS + Groq."""
-import base64, io, json, os, re, sys, threading, time
+"""RAG chat over the Food Composition Table for Pakistan (2001): Streamlit + FAISS + Groq."""
+import base64, io, json, os, re, time
 from pathlib import Path
 
 import faiss
 import numpy as np
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+import streamlit as st
 from groq import Groq, RateLimitError
-from pydantic import BaseModel
 
 HERE = Path(__file__).parent
 CACHE = HERE / "pages.json"  # transcribed pages, so the slow OCR runs only once
@@ -166,58 +164,41 @@ def answer(question):
     return reply.choices[0].message.content
 
 
-PAGE = """<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Pakistan Food Composition Assistant</title>
-<style>body{font:16px system-ui;max-width:720px;margin:auto;padding:16px}input{width:75%;padding:10px}
-button{padding:10px}div{white-space:pre-wrap;padding:8px 0;border-bottom:1px solid #8884}</style>
-<h2>Pakistan Food Composition Assistant</h2><p id=s></p><main id=log></main>
-<input id=q placeholder="e.g. How much iron is in palak?"> <button onclick=ask()>Ask</button>
-<script>
-const add=t=>{const d=document.createElement('div');d.textContent=t;log.append(d);return d};
-async function ask(){const t=q.value.trim();if(!t)return;q.value='';add('You: '+t);const d=add('...');
-try{const r=await fetch('ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:t})});
-d.textContent=(await r.json()).answer}catch(e){d.textContent='Request failed, try again.'}}
-q.onkeydown=e=>{if(e.key==='Enter')ask()};
-async function poll(){s.textContent=(await (await fetch('status')).json()).status;setTimeout(poll,5000)}poll();
-</script>"""
-
-app = FastAPI()
-
-
-class Query(BaseModel):
-    question: str
-
-
-@app.on_event("startup")
-def startup():
-    threading.Thread(target=build_index, daemon=True).start()
-
-
-@app.get("/", response_class=HTMLResponse)
-def home():
-    return PAGE
-
-
-@app.get("/status")
-def status():
-    return {"ready": state["ready"], "status": state["status"]}
-
-
-@app.post("/ask")
-def ask(query: Query):
+@st.cache_resource(show_spinner="Creating embeddings (first start takes a few minutes)...")
+def setup():
+    build_index()
     if not state["ready"]:
-        return {"answer": "Not ready yet. " + state["status"]}
+        raise RuntimeError(state["status"])  # errors are not cached, so a reload retries
+    return dict(state)
+
+
+st.set_page_config(page_title="Pakistan Food Composition Assistant")
+st.title("Pakistan Food Composition Assistant")
+
+if "GROQ_API_KEY" not in os.environ:
     try:
-        return {"answer": answer(query.question[:500])}
-    except Exception as err:
-        return {"answer": f"Error: {err}"}
+        os.environ["GROQ_API_KEY"] = st.secrets["GROQ_API_KEY"]
+    except (KeyError, FileNotFoundError):
+        st.error("Add GROQ_API_KEY in the app's Secrets settings.")
+        st.stop()
 
+try:
+    state.update(setup())
+except Exception as err:
+    st.error(str(err))
+    st.stop()
 
-if __name__ == "__main__":
-    if "--build" in sys.argv:
-        load_pages()
-        rows, chunks = make_chunks(json.loads(CACHE.read_text(encoding="utf-8")))
-        print(f"pages.json saved: {len(rows)} foods (expected 198), {len(chunks)} chunks")
-    else:
-        import uvicorn
-        uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
+st.caption(state["status"])
+history = st.session_state.setdefault("history", [])
+for role, text in history:
+    st.chat_message(role).write(text)
+
+if question := st.chat_input("e.g. How much iron is in palak?"):
+    st.chat_message("user").write(question)
+    with st.spinner("Searching the table..."):
+        try:
+            reply = answer(question[:500])
+        except Exception as err:
+            reply = f"Error: {err}"
+    st.chat_message("assistant").write(reply)
+    history += [("user", question), ("assistant", reply)]
